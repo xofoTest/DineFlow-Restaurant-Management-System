@@ -1,11 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Login } from './App.jsx';
+import App, { Login } from './App.jsx';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('administrator sign-in', () => {
+  it('shows login when the session check returns unauthorized', async () => {
+    window.history.replaceState({}, '', '/');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }));
+    render(<App/>);
+    expect(await screen.findByLabelText('Email address')).toBeInTheDocument();
+  });
+
   it('shows required-field feedback without sending an incomplete form', async () => {
     const onLogin = vi.fn();
     const fetchMock = vi.fn();

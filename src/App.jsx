@@ -30,12 +30,12 @@ export default function App() {
   useEffect(() => {
     if (route === '/login') { setChecked(true); return; }
     let live = true;
-    api('/api/auth/me').then((result) => { if (live) { setAdmin(result.admin); setChecked(true); } }).catch(() => { if (live) { window.location.replace('/login'); } });
+    api('/api/auth/me', { signal: AbortSignal.timeout(8000) }).then((result) => { if (live) { setAdmin(result.admin); setChecked(true); } }).catch(() => { if (live) { setAdmin(null); setChecked(true); } });
     return () => { live = false; };
   }, [route]);
 
-  if (route === '/login') return <Login onLogin={(value) => { setAdmin(value); window.location.assign('/'); }} />;
-  if (!checked || !admin) return <main className="loading-screen" aria-live="polite">Checking your workspace…</main>;
+  if (route === '/login' || (checked && !admin)) return <Login onLogin={(value) => { setAdmin(value); window.location.assign('/'); }} />;
+  if (!checked) return <main className="loading-screen" aria-live="polite">Checking your workspace…</main>;
 
   return <Shell page={page} admin={admin} onLogout={async () => { await api('/api/auth/logout', { method: 'POST' }).catch(() => {}); window.location.assign('/login'); }} toast={toast}>
     {loadError && <p className="form-error page-error" role="alert">{loadError}</p>}

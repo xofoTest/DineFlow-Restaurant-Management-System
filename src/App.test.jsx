@@ -1,0 +1,31 @@
+import { randomBytes } from 'node:crypto';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Login } from './App.jsx';
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('administrator sign-in', () => {
+  it('shows required-field feedback without sending an incomplete form', async () => {
+    const onLogin = vi.fn();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Login onLogin={onLogin}/>);
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/enter your email address and password/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('shows a server credential error and keeps the sign-in form available', async () => {
+    const onLogin = vi.fn();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ error: 'That email and password don’t match. Try again.' }) }));
+    render(<Login onLogin={onLogin}/>);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'admin@example.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: randomBytes(24).toString('hex') } });
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/don’t match/i);
+    expect(onLogin).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

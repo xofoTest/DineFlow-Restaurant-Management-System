@@ -10,5 +10,5 @@ const app = createApp({ pool, jwtSecret: process.env.JWT_SECRET });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 app.use(express.static(root));
 app.get('*', (_req, res) => res.sendFile(path.join(root, 'index.html')));
-const server = app.listen(Number(process.env.PORT || 3001), () => console.log(`Dineflow API listening on ${process.env.PORT || 3001}`));
+const server = app.listen(Number(process.env.PORT || 3002), () => console.log(`Dineflow API listening on ${process.env.PORT || 3002}`));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close(async () => { await pool.end(); process.exit(0); }));

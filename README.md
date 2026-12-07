@@ -14,7 +14,7 @@ Dineflow is an admin-only restaurant operations application built with React, an
 2. Copy `.env.example` to a local `.env`, replace its placeholders with your PostgreSQL connection details and a unique admin credential, and create the database named in `DATABASE_URL`. Use a URL such as `postgresql://USER:URL_ENCODED_PASSWORD@HOST:5432/DATABASE` when password authentication is enabled.
 3. Run `npm run db:migrate` to create the schema. If PostgreSQL reports `client password must be a string`, the URL is missing a password; correct `DATABASE_URL` in the local environment and rerun.
 4. Run `npm run db:seed` to securely hash the configured administrator password and create the initial menu and order sample records. Seeding can be repeated safely; it updates the configured admin and avoids duplicate sample records.
-5. Run `npm run dev` for the Vite frontend. The development server proxies `/api` requests to port 3001; run `npm start` in a separate terminal for the API, or set `PORT` to a different API port and update `vite.config.js` accordingly.
+5. Run `npm run dev` for the Vite frontend. The development server proxies `/api` requests to port 3002, the default API port; run `npm start` in a separate terminal for the API. If you change `PORT` in `.env`, update the Vite proxy target in `vite.config.js` to match.
 6. For production, run `npm run build`, then `npm start`. Express serves the built frontend and API on the configured port.
 
 ## Verification

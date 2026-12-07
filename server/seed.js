@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { pool } from './db.js';
+import { explainConnectionError, pool } from './db.js';
 
 const menu = [
   ['Burrata & heirloom tomato', 'Creamy burrata, late-summer tomatoes, basil oil', 'Starters', 14, true],
@@ -42,6 +42,6 @@ try {
   console.log('Admin account and sample restaurant records are ready.');
 } catch (error) {
   await pool.query('ROLLBACK');
-  console.error(error.message);
+  console.error(explainConnectionError(error));
   process.exitCode = 1;
 } finally { await pool.end(); }

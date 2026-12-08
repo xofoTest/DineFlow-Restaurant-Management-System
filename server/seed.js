@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import { explainConnectionError, pool } from './db.js';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const menu = [
   ['Burrata & heirloom tomato', 'Creamy burrata, late-summer tomatoes, basil oil', 'Starters', 14, true],
@@ -22,26 +23,41 @@ const orders = [
   ['DF-2077','Mason Patel','2024-06-18T10:27:00Z',34,'Delivered',[['Wild mushroom risotto',1,23],['Blood orange spritz',1,11]]],
 ];
 
-try {
-  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const password = process.env.ADMIN_PASSWORD;
-  const name = process.env.ADMIN_NAME || 'Jordan Miller';
-  if (!email || !password || password.length < 12) throw new Error('Set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters before seeding.');
-  await pool.query('BEGIN');
-  const passwordHash = await bcrypt.hash(password, 12);
-  await pool.query('INSERT INTO admins(email, name, password_hash) VALUES ($1,$2,$3) ON CONFLICT(email) DO UPDATE SET name=EXCLUDED.name, password_hash=EXCLUDED.password_hash', [email, name, passwordHash]);
-  for (const [itemName, description, category, price, available] of menu) {
-    await pool.query('INSERT INTO menu_items(name,description,category,price,available) SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (SELECT 1 FROM menu_items WHERE name=$1)', [itemName,description,category,price,available]);
+export async function seed(clientPool, { email, password, name = 'Jordan Miller' }) {
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (!normalizedEmail || !password || password.length < 12) throw new Error('Set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters before seeding.');
+  const client = await clientPool.connect();
+  let transactionStarted = false;
+  try {
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const passwordHash = await bcrypt.hash(password, 12);
+    await client.query('INSERT INTO admins(email, name, password_hash) VALUES ($1,$2,$3) ON CONFLICT(email) DO UPDATE SET name=EXCLUDED.name, password_hash=EXCLUDED.password_hash', [normalizedEmail, name, passwordHash]);
+    for (const [itemName, description, category, price, available] of menu) {
+      await client.query('INSERT INTO menu_items(name,description,category,price,available) SELECT $1,$2,$3,$4,$5 WHERE NOT EXISTS (SELECT 1 FROM menu_items WHERE name=$1)', [itemName,description,category,price,available]);
+    }
+    for (const [id, customer, date, total, status, lines] of orders) {
+      await client.query('INSERT INTO orders(id,customer_name,placed_at,total_amount,status) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING', [id,customer,date,total,status]);
+      const present = await client.query('SELECT 1 FROM order_items WHERE order_id=$1 LIMIT 1', [id]);
+      if (!present.rowCount) for (const [itemName, quantity, unitPrice] of lines) await client.query('INSERT INTO order_items(order_id,item_name,quantity,unit_price) VALUES($1,$2,$3,$4)', [id,itemName,quantity,unitPrice]);
+    }
+    await client.query('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
-  for (const [id, customer, date, total, status, lines] of orders) {
-    await pool.query('INSERT INTO orders(id,customer_name,placed_at,total_amount,status) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING', [id,customer,date,total,status]);
-    const present = await pool.query('SELECT 1 FROM order_items WHERE order_id=$1 LIMIT 1', [id]);
-    if (!present.rowCount) for (const [itemName, quantity, unitPrice] of lines) await pool.query('INSERT INTO order_items(order_id,item_name,quantity,unit_price) VALUES($1,$2,$3,$4)', [id,itemName,quantity,unitPrice]);
-  }
-  await pool.query('COMMIT');
-  console.log('Admin account and sample restaurant records are ready.');
-} catch (error) {
-  await pool.query('ROLLBACK');
-  console.error(explainConnectionError(error));
-  process.exitCode = 1;
-} finally { await pool.end(); }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { explainConnectionError, pool } = await import('./db.js');
+  try {
+    await seed(pool, { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD, name: process.env.ADMIN_NAME || 'Jordan Miller' });
+    console.log('Admin account and sample restaurant records are ready.');
+  } catch (error) {
+    console.error(explainConnectionError(error));
+    process.exitCode = 1;
+  } finally { await pool.end(); }
+}

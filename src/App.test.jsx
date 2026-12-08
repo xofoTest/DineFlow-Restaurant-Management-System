@@ -24,6 +24,22 @@ describe('administrator sign-in', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a recoverable dashboard error instead of leaving recent orders loading', async () => {
+    window.history.replaceState({}, '', '/');
+    const response = (body) => ({ ok: true, json: async () => body });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ admin: { email: 'admin@example.test', name: 'Test Admin' } }))
+      .mockRejectedValueOnce(new Error('Dashboard unavailable'))
+      .mockResolvedValueOnce(response({ menu: { total: 0, available: 0, unavailable: 0 }, totalOrders: 0, recentOrders: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App/>);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Dashboard unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No orders yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
   it('shows a server credential error and keeps the sign-in form available', async () => {
     const onLogin = vi.fn();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ error: 'That email and password don’t match. Try again.' }) }));

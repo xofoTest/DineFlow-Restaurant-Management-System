@@ -1,95 +1,115 @@
 import { randomBytes } from 'node:crypto';
-import bcrypt from 'bcryptjs';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
 import request from 'supertest';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
+import { seed } from '../seed.js';
 
-let app;
+const { Pool } = pg;
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+const schema = `dineflow_test_${randomBytes(8).toString('hex')}`;
+const adminEmail = `admin-${randomBytes(6).toString('hex')}@example.test`;
+const adminPassword = randomBytes(32).toString('hex');
+let adminPool;
 let pool;
-let generatedPassword;
+let app;
 
-beforeAll(async () => {
-  generatedPassword = randomBytes(32).toString('hex');
-  const passwordHash = await bcrypt.hash(generatedPassword, 4);
-  pool = { query: vi.fn(async (sql, values = []) => {
-    if (sql.includes('FROM admins')) return { rows: values[0] === 'admin@example.test' ? [{ id: 1, email: 'admin@example.test', name: 'Test Admin', password_hash: passwordHash }] : [] };
-    if (sql.includes('COUNT(*) FILTER')) return { rows: [{ total: 8, available: 6, unavailable: 2 }] };
-    if (sql.includes('COUNT(*)::int AS total FROM orders')) return { rows: [{ total: 8 }] };
-    if (sql.includes('FROM orders o LEFT JOIN order_items')) return { rows: [{ id: 'DF-0001', customer_name: 'Guest', placed_at: '2024-06-18T12:00:00Z', total_amount: '19.50', status: 'Preparing', items: [{ name: 'Soup', qty: 1, price: '19.50' }] }] };
-    if (sql.includes('FROM orders ORDER BY')) return { rows: [] };
-    if (sql.startsWith('INSERT INTO menu_items')) return { rows: [{ id: 21, name: 'Seasonal soup', description: 'Today’s garden vegetables', category: 'Starters', price: '9.50', available: true, created_at: '2024-06-18T12:00:00Z' }], rowCount: 1 };
-    if (sql.startsWith('UPDATE menu_items SET available')) return { rows: [{ id: values[1], name: 'Seasonal soup', description: 'Today’s garden vegetables', category: 'Starters', price: '9.50', available: values[0], created_at: '2024-06-18T12:00:00Z' }], rowCount: 1 };
-    if (sql.startsWith('UPDATE orders SET status')) return { rows: [{ id: 'DF-0001', customer_name: 'Guest', placed_at: '2024-06-18T12:00:00Z', total_amount: '19.50', status: values[0] }], rowCount: 1 };
-    return { rows: [], rowCount: 0 };
-  }) };
-  app = createApp({ pool, jwtSecret: randomBytes(48).toString('hex') });
-});
+const integration = testDatabaseUrl ? describe : describe.skip;
+integration('PostgreSQL-backed admin API', () => {
+  beforeAll(async () => {
+    adminPool = new Pool({ connectionString: testDatabaseUrl });
+    await adminPool.query(`CREATE SCHEMA "${schema}"`);
+    pool = new Pool({ connectionString: testDatabaseUrl, options: `-c search_path=${schema}` });
+    const migration = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
+    await pool.query(migration);
+    await seed(pool, { email: adminEmail, password: adminPassword, name: 'Test Admin' });
+    app = createApp({ pool, jwtSecret: randomBytes(48).toString('hex') });
+  }, 30000);
 
-describe('admin API', () => {
-  it('rejects unauthenticated access to management endpoints', async () => {
-    const response = await request(app).get('/api/menu');
-    expect(response.status).toBe(401);
-    expect(response.body.error).toMatch(/sign in/i);
+  afterAll(async () => {
+    await pool?.end();
+    if (adminPool) {
+      await adminPool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await adminPool.end();
+    }
   });
 
-  it('validates missing credentials and rejects an unknown account', async () => {
-    const missing = await request(app).post('/api/auth/login').send({ email: '', password: '' });
-    expect(missing.status).toBe(400);
-    const invalid = await request(app).post('/api/auth/login').send({ email: 'no-account@example.test', password: generatedPassword });
-    expect(invalid.status).toBe(401);
+  async function login() {
+    const response = await request(app).post('/api/auth/login').send({ email: adminEmail, password: adminPassword });
+    expect(response.status).toBe(200);
+    return response.headers['set-cookie'];
+  }
+
+  it('applies migrations and seeds records idempotently in a transaction', async () => {
+    await seed(pool, { email: adminEmail, password: adminPassword, name: 'Test Admin' });
+    const counts = await pool.query(`SELECT
+      (SELECT COUNT(*)::int FROM admins) AS admins,
+      (SELECT COUNT(*)::int FROM menu_items) AS menu_items,
+      (SELECT COUNT(*)::int FROM orders) AS orders,
+      (SELECT COUNT(*)::int FROM order_items) AS order_items`);
+    expect(counts.rows[0]).toMatchObject({ admins: 1, menu_items: 8, orders: 8, order_items: 22 });
   });
 
-  it('issues an HTTP-only session after valid credentials and protects data with it', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'ADMIN@example.test', password: generatedPassword });
-    expect(login.status).toBe(200);
-    expect(login.headers['set-cookie'][0]).toContain('HttpOnly');
-    const dashboard = await request(app).get('/api/dashboard').set('Cookie', login.headers['set-cookie']);
+  it('requires authentication and accepts the seeded administrator', async () => {
+    const unauthorized = await request(app).get('/api/menu');
+    expect(unauthorized.status).toBe(401);
+    const cookie = await login();
+    expect(cookie[0]).toContain('HttpOnly');
+    const dashboard = await request(app).get('/api/dashboard').set('Cookie', cookie);
     expect(dashboard.status).toBe(200);
     expect(dashboard.body.menu).toEqual({ total: 8, available: 6, unavailable: 2 });
     expect(dashboard.body.totalOrders).toBe(8);
+    expect(dashboard.body.recentOrders).toHaveLength(5);
   });
 
-  it('persists valid menu items and applies menu search/filter parameters', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'admin@example.test', password: generatedPassword });
-    const cookie = login.headers['set-cookie'];
-    const created = await request(app).post('/api/menu').set('Cookie', cookie).send({ name: 'Seasonal soup', description: 'Today’s garden vegetables', category: 'Starters', price: 9.5 });
+  it('creates, searches, updates, toggles, and deletes persisted menu items', async () => {
+    const cookie = await login();
+    const created = await request(app).post('/api/menu').set('Cookie', cookie).send({ name: 'Integration soup', description: 'Seasonal vegetables', category: 'Starters', price: 9.5 });
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ name: 'Seasonal soup', price: 9.5, available: true });
-    const list = await request(app).get('/api/menu?search=Risotto&category=Main%20Course&available=false').set('Cookie', cookie);
-    expect(list.status).toBe(200);
-    const query = pool.query.mock.calls.at(-1);
-    expect(query[0]).toContain('name ILIKE $1');
-    expect(query[1]).toEqual(['%Risotto%', 'Main Course', false]);
+    const id = created.body.id;
+    const listed = await request(app).get('/api/menu?search=Integration&category=Starters&available=true').set('Cookie', cookie);
+    expect(listed.body).toHaveLength(1);
+    expect(listed.body[0]).toMatchObject({ id, name: 'Integration soup', available: true });
+
+    const updated = await request(app).put(`/api/menu/${id}`).set('Cookie', cookie).send({ name: 'Updated soup', description: 'Fresh seasonal vegetables', category: 'Main Course', price: 12 });
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({ name: 'Updated soup', category: 'Main Course', price: 12 });
+
+    const unavailable = await request(app).patch(`/api/menu/${id}/availability`).set('Cookie', cookie).send({ available: false });
+    expect(unavailable.status).toBe(200);
+    expect(unavailable.body.available).toBe(false);
+    const persisted = await pool.query('SELECT name, available FROM menu_items WHERE id=$1', [id]);
+    expect(persisted.rows[0]).toEqual({ name: 'Updated soup', available: false });
+
+    const removed = await request(app).delete(`/api/menu/${id}`).set('Cookie', cookie);
+    expect(removed.status).toBe(204);
+    expect((await request(app).delete(`/api/menu/${id}`).set('Cookie', cookie)).status).toBe(404);
   });
 
-  it('persists valid order status changes', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'admin@example.test', password: generatedPassword });
-    const response = await request(app).patch('/api/orders/DF-0001/status').set('Cookie', login.headers['set-cookie']).send({ status: 'Ready' });
-    expect(response.status).toBe(200);
-    expect(response.body.status).toBe('Ready');
-    expect(pool.query.mock.calls.at(-1)[1]).toEqual(['Ready', 'DF-0001']);
+  it('validates writes and persists order status, search, and detail data', async () => {
+    const cookie = await login();
+    const invalidMenu = await request(app).post('/api/menu').set('Cookie', cookie).send({ name: '', description: '', category: 'Other', price: 0 });
+    expect(invalidMenu.status).toBe(400);
+    const updated = await request(app).patch('/api/orders/DF-2084/status').set('Cookie', cookie).send({ status: 'Ready' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.status).toBe('Ready');
+    const list = await request(app).get('/api/orders?search=Amelia&status=Ready').set('Cookie', cookie);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0].id).toBe('DF-2084');
+    const detail = await request(app).get('/api/orders/DF-2084').set('Cookie', cookie);
+    expect(detail.body).toMatchObject({ customer: 'Amelia Brooks', total: 68, status: 'Ready' });
+    expect(detail.body.items).toHaveLength(4);
   });
 
-  it('returns searchable order results and individual order details', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'admin@example.test', password: generatedPassword });
-    const cookie = login.headers['set-cookie'];
-    const list = await request(app).get('/api/orders?search=DF-0001&status=Preparing').set('Cookie', cookie);
-    expect(list.status).toBe(200);
-    expect(list.body[0]).toMatchObject({ id: 'DF-0001', status: 'Preparing', items: [{ name: 'Soup', qty: 1 }] });
-    expect(pool.query.mock.calls.at(-1)[1]).toEqual(['%DF-0001%', 'Preparing']);
-    const detail = await request(app).get('/api/orders/DF-0001').set('Cookie', cookie);
-    expect(detail.status).toBe(200);
-    expect(detail.body.total).toBe(19.5);
-  });
-
-  it('validates menu payloads and order status before database writes', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'admin@example.test', password: generatedPassword });
-    const cookie = login.headers['set-cookie'];
-    const before = pool.query.mock.calls.length;
-    const menu = await request(app).post('/api/menu').set('Cookie', cookie).send({ name: ' ', description: '', category: 'Other', price: 0 });
-    const order = await request(app).patch('/api/orders/DF-0001/status').set('Cookie', cookie).send({ status: 'Cooking' });
-    expect(menu.status).toBe(400);
-    expect(order.status).toBe(400);
-    expect(pool.query.mock.calls.length).toBe(before);
+  it('limits repeated failed login attempts and supplies a retry delay', async () => {
+    let last;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      last = await request(app).post('/api/auth/login').send({ email: 'unknown@example.test', password: adminPassword });
+      expect(last.status).toBe(401);
+    }
+    const blocked = await request(app).post('/api/auth/login').send({ email: 'unknown@example.test', password: adminPassword });
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
   });
 });

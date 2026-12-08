@@ -10,6 +10,9 @@ const cleanOrder = (row) => ({ id: row.id, customer: row.customer_name, date: ro
 export function createApp({ pool, jwtSecret }) {
   if (!pool) throw new Error('A PostgreSQL pool is required');
   const app = express();
+  const loginAttempts = new Map();
+  const loginWindowMs = 15 * 60 * 1000;
+  const maxLoginAttempts = 10;
   app.use(express.json({ limit: '32kb' }));
   const issueCookie = (res, admin) => {
     const token = jwt.sign({ sub: admin.id, email: admin.email, name: admin.name }, jwtSecret, { expiresIn: '8h' });
@@ -29,7 +32,19 @@ export function createApp({ pool, jwtSecret }) {
     req.cookies = Object.fromEntries(raw.split(';').map((part) => part.trim().split('=').map(decodeURIComponent)).filter((part) => part.length === 2));
     next();
   });
-  app.post('/api/auth/login', async (req, res, next) => {
+  app.post('/api/auth/login', (req, res, next) => {
+    const now = Date.now();
+    const key = req.ip;
+    let attempt = loginAttempts.get(key);
+    if (attempt && attempt.resetAt <= now) { loginAttempts.delete(key); attempt = null; }
+    if (attempt?.count >= maxLoginAttempts) {
+      res.set('Retry-After', String(Math.ceil((attempt.resetAt - now) / 1000)));
+      return res.status(429).json({ error: 'Too many sign-in attempts. Please wait before trying again.' });
+    }
+    loginAttempts.set(key, attempt ? { ...attempt, count: attempt.count + 1 } : { count: 1, resetAt: now + loginWindowMs });
+    if (loginAttempts.size > 500) for (const [ip, entry] of loginAttempts) if (entry.resetAt <= now) loginAttempts.delete(ip);
+    next();
+  }, async (req, res, next) => {
     try {
       const email = String(req.body?.email || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
@@ -37,6 +52,7 @@ export function createApp({ pool, jwtSecret }) {
       const { rows } = await pool.query('SELECT id, email, name, password_hash FROM admins WHERE email = $1', [email]);
       const admin = rows[0];
       if (!admin || !(await bcrypt.compare(password, admin.password_hash))) return res.status(401).json({ error: 'That email and password don’t match. Try again.' });
+      loginAttempts.delete(req.ip);
       issueCookie(res, admin);
       return res.json({ admin: { email: admin.email, name: admin.name } });
     } catch (error) { next(error); }

@@ -1,0 +1,34 @@
+.loading-screen{min-height:100vh;display:grid;place-items:center;color:#718078;font-size:13px}.loading-indicator{position:fixed;right:18px;bottom:18px;z-index:11;padding:9px 13px;border-radius:7px;background:#203d31;color:#fff;font-size:11px;box-shadow:0 6px 20px #1c362a32}.page-error{margin:0 0 16px;padding:10px 12px;border:1px solid #f0d7d2;border-radius:7px;background:#fff7f5}.table-empty{text-align:center;color:#96a198;padding:24px!important}.button:disabled,.status-card select:disabled{opacity:.62;cursor:wait}
+
+/* Change request CR-002: light blue workspace with deep, high-contrast accents. */
+:root{--ink:#172e49;--muted:#657d96;--line:#d9e7f3;--paper:#edf5fc;--white:#fff;--green:#17436d;--green-dark:#102f50;--mint:#dcecf9;--orange:#b77c48}
+body,.login-page,.app-page{background:#edf5fc;color:var(--ink)}
+.login-story{background:#123858;color:#fff}
+.login-panel{background:#f5faff}
+.brand-mark,.brand-light .brand-mark{background:#d9eafb;color:#17436d}
+.eyebrow-light{color:#b8d5ee}
+.story-copy h1 em{color:#c7e1f7}
+.story-subtitle,.story-bottom{color:#c1d8ed}
+.story-bottom>span:last-child{color:#9fc2e2}
+.art-ring,.art-plate,.art-plate:before{border-color:#9bbddd}
+.sidebar,.topbar{background:#fbfdff;border-color:#dbe8f3}
+.sidebar-help,.demo-note{background:#edf5fc;border-color:#d7e6f3}
+.nav-link.active{background:#e2f0fc;color:#17436d}
+.nav-link:hover{background:#eef6fd}
+.button-primary{background:#17436d;color:#fff;box-shadow:0 4px 12px #17436d22}
+.button-primary:hover{background:#102f50}
+.button-secondary{background:#e8f1f8;color:#354f6a}
+.text-link,.sidebar-help a,.table-id{color:#174a78}
+.form-stack input:focus,.edit-dialog input:focus,.edit-dialog textarea:focus,.edit-dialog select:focus,.filter-label select:focus,.status-card select:focus{border-color:#79a9d2;box-shadow:0 0 0 3px #dcecf9}
+.stat-card,.panel,.edit-dialog{border-color:#dce8f2;background:#fff}
+.stat-icon.mint,.stat-icon.green{background:#e5f2fc;color:#2d6594}
+.stat-icon.sand{background:#f5f0e8;color:#a87843}
+.stat-icon.lavender{background:#e9eff8;color:#647da2}
+.category-label,.quantity-pill{background:#edf5fc;color:#466483}
+.is-available .toggle-track{background:#5790bf}
+.availability-toggle.is-available{color:#356d98}
+.edit-dialog::backdrop{background:#102f5066}
+.toast,.loading-indicator{background:#173a5d;color:#fff;box-shadow:0 9px 25px #102f5032}
+.orders-live-dot,.tiny-status{background:#5396c5}
+.page-error{border-color:#f0d7d2;background:#fff7f5}
+@media(max-width:760px){.sidebar{background:#fbfdff;border-color:#dbe8f3}}

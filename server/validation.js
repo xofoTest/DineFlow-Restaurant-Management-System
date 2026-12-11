@@ -5,7 +5,9 @@ export function validateMenuItem(value) {
   const name = typeof value.name === 'string' ? value.name.trim() : '';
   const description = typeof value.description === 'string' ? value.description.trim() : '';
   const category = typeof value.category === 'string' ? value.category : '';
-  const price = Number(value.price);
+  const price = typeof value.price === 'number'
+    ? value.price
+    : typeof value.price === 'string' && value.price.trim() ? Number(value.price) : Number.NaN;
   if (!name || !description || !category || !Number.isFinite(price) || price <= 0) {
     return 'Add a name, description, category, and price greater than $0.';
   }
